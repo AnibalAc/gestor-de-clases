@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#24477f">
+<meta name="description" content="Gestor de clases, asistencia, actividades y seguimiento escolar.">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<title>Gestor de Clases</title>
+<style>
+:root{--blue:#24477f;--bg:#f3f5f9;--line:#d9deea;--ink:#202633}
+*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink)}
+header{background:var(--blue);color:white;padding:14px 16px}
+header h1{font-size:1.2rem;margin:0}
+main{max-width:1100px;margin:auto;padding:14px}
+.toolbar,.tabs,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.toolbar{background:white;padding:12px;border-bottom:1px solid var(--line)}
+.toolbar label{font-weight:600}
+select,input,textarea,button{font:inherit;border:1px solid #cbd2df;border-radius:7px;padding:9px;max-width:100%}
+select,input,textarea{background:white;color:var(--ink)}
+button{background:var(--blue);color:white;border:0;cursor:pointer}
+button.secondary{background:#e9eef7;color:var(--blue)}
+button.danger{background:#b83232}
+button:focus,input:focus,select:focus,textarea:focus{outline:2px solid #83a8e8;outline-offset:1px}
+.tabs{margin:12px 0}
+.tabs button{flex:1 1 120px}
+.tabs button.active{background:#172f56}
+.panel{display:none;background:white;border-radius:10px;padding:15px;box-shadow:0 1px 4px #0000000d}
+.panel.active{display:block}
+h2{font-size:1.12rem;color:var(--blue);margin:0 0 14px}
+h3{margin:8px 0}
+.row{margin:10px 0}
+.row input,.row select{flex:1 1 150px}
+table{width:100%;border-collapse:collapse;margin:10px 0;min-width:520px}
+th,td{border:1px solid var(--line);padding:8px;text-align:left;font-size:.92rem}
+th{background:#edf1f8}
+.table-wrap{overflow-x:auto}
+.card{border:1px solid var(--line);border-radius:9px;padding:12px;margin:10px 0;background:#fbfcfe}
+.muted{color:#687386;font-size:.9rem}
+.notice{background:#fff7df;border:1px solid #ead69a;padding:10px;border-radius:8px;margin:10px 0}
+.stat{display:inline-block;background:#edf1f8;border-radius:8px;padding:10px;margin:4px 6px 4px 0}
+.small{font-size:.85rem}
+.hidden{display:none!important}
+@media(max-width:600px){
+ main{padding:9px}.panel{padding:11px}.toolbar{align-items:stretch}
+ .toolbar select{width:100%}.tabs button{flex:1 1 42%}
+ .row>*{flex:1 1 100%}button{min-height:40px}
+}
+</style>
+</head>
+<body>
+<header><h1>📚 Gestor de Clases</h1></header>
+
+<div class="toolbar">
+  <label for="course-select">Curso activo:</label>
+  <select id="course-select" aria-label="Seleccionar curso"></select>
+  <button class="secondary" onclick="openCourseManager()">Administrar cursos</button>
+</div>
+
+<main>
+  <div id="course-manager" class="panel">
+    <h2>Administrar cursos y materias</h2>
+    <div class="row">
+      <input id="new-subject" placeholder="Materia (por ejemplo, Biología)">
+      <input id="new-year" placeholder="Año/división (por ejemplo, 3.º año)">
+      <input id="new-group" placeholder="División o turno (opcional)">
+      <button onclick="addCourse()">Crear curso</button>
+    </div>
+    <div id="course-list"></div>
+    <p class="muted">Cada curso tiene sus propios alumnos, asistencias, actividades, calificaciones y estadísticas.</p>
+    <button class="secondary" onclick="closeCourseManager()">Volver al gestor</button>
+  </div>
+
+  <div id="app-area">
+    <nav class="tabs" id="nav">
+      <button data-tab="students" class="active" onclick="showTab('students')">👥 Alumnos</button>
+      <button data-tab="attendance" onclick="showTab('attendance')">✅ Asistencia</button>
+      <button data-tab="tasks" onclick="showTab('tasks')">📝 Tareas/Exámenes</button>
+      <button data-tab="events" onclick="showTab('events')">📅 Agenda</button>
+      <button data-tab="stats" onclick="showTab('stats')">📊 Estadísticas</button>
+      <button data-tab="follow" onclick="showTab('follow')">🔍 Seguimiento</button>
+      <button data-tab="backup" onclick="showTab('backup')">💾 Backup</button>
+    </nav>
+    <section id="tab-students" class="panel active"></section>
+    <section id="tab-attendance" class="panel"></section>
+    <section id="tab-tasks" class="panel"></section>
+    <section id="tab-events" class="panel"></section>
+    <section id="tab-stats" class="panel"></section>
+    <section id="tab-follow" class="panel"></section>
+    <section id="tab-backup" class="panel"></section>
+  </div>
+</main>
+
+<script>
+const STORAGE_KEY='gestor_clases_multicurso_v2';
+const OLD_KEY='gestor_clases_v1';
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const uid=()=> 'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const blankData=()=>({students:[],attendance:{},tasks:[],events:[]});
+const starter=[
+ {subject:'Biología',year:'1.º año',group:''},
+ {subject:'Biología',year:'3.º año',group:''},
+ {subject:'Química',year:'3.º año',group:''},
+ {subject:'Química',year:'4.º año',group:''},
+ {subject:'Química',year:'5.º año',group:''},
+ {subject:'Salud y Ambiente',year:'5.º año',group:''}
+];
+let DB=loadDB();
+let activeCourseId=DB.activeCourseId||DB.courses[0]?.id;
+
+function loadDB(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null');
+    if(saved&&Array.isArray(saved.courses)) return saved;
+  }catch(e){}
+  let courses=starter.map(x=>({id:uid(),...x,data:blankData()}));
+  try{
+    const old=JSON.parse(localStorage.getItem(OLD_KEY)||'null');
+    if(old&&(old.students?.length||old.tasks?.length||old.events?.length)){
+      courses.unshift({id:uid(),subject:'Curso importado',year:'Datos anteriores',group:'Migrado automáticamente',data:{
+        students:old.students||[],attendance:old.attendance||{},tasks:old.tasks||[],events:old.events||[]
+      }});
+    }
+  }catch(e){}
+  return {courses,activeCourseId:courses[0].id};
+}
+function save(){DB.activeCourseId=activeCourseId;localStorage.setItem(STORAGE_KEY,JSON.stringify(DB))}
+function course(){return DB.courses.find(c=>c.id===activeCourseId)||DB.courses[0]}
+function data(){return course().data}
+function courseName(c){return `${c.subject} — ${c.year}${c.group?' — '+c.group:''}`}
+function refreshCourseSelect(){
+ const el=document.getElementById('course-select');el.innerHTML='';
+ DB.courses.forEach(c=>{const o=document.createElement('option');o.value=c.id;o.textContent=courseName(c);el.append(o)});
+ if(!DB.courses.some(c=>c.id===activeCourseId))activeCourseId=DB.courses[0]?.id;
+ el.value=activeCourseId||'';
+ el.onchange=()=>{activeCourseId=el.value;save();showTab('students')};
+}
+function openCourseManager(){document.getElementById('app-area').classList.add('hidden');document.getElementById('course-manager').classList.add('active');renderCourseList()}
+function closeCourseManager(){document.getElementById('course-manager').classList.remove('active');document.getElementById('app-area').classList.remove('hidden');refreshCourseSelect();showTab('students')}
+function renderCourseList(){
+ const el=document.getElementById('course-list');
+ el.innerHTML=DB.courses.map(c=>`<div class="card"><strong>${esc(courseName(c))}</strong>
+ <div class="row"><button class="secondary" onclick="selectCourse('${c.id}')">Abrir</button>
+ <button class="danger" onclick="deleteCourse('${c.id}')">Eliminar curso</button></div></div>`).join('')||'<p>No hay cursos.</p>';
+}
+function addCourse(){
+ const subject=document.getElementById('new-subject').value.trim(),year=document.getElementById('new-year').value.trim(),group=document.getElementById('new-group').value.trim();
+ if(!subject||!year)return alert('Completá materia y año.');
+ const c={id:uid(),subject,year,group,data:blankData()};DB.courses.push(c);activeCourseId=c.id;
+ ['new-subject','new-year','new-group'].forEach(id=>document.getElementById(id).value='');
+ save();renderCourseList();refreshCourseSelect();
+}
+function selectCourse(id){activeCourseId=id;save();closeCourseManager()}
+function deleteCourse(id){
+ if(DB.courses.length===1)return alert('Debe quedar al menos un curso.');
+ const c=DB.courses.find(x=>x.id===id);
+ if(!confirm(`¿Eliminar ${courseName(c)} y todos sus datos? Esta acción no se puede deshacer.`))return;
+ DB.courses=DB.courses.filter(x=>x.id!==id);if(activeCourseId===id)activeCourseId=DB.courses[0].id;
+ save();renderCourseList();refreshCourseSelect();
+}
+function showTab(id){
+ document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));
+ document.querySelectorAll('#app-area section').forEach(s=>s.classList.toggle('active',s.id==='tab-'+id));
+ ({students:renderStudents,attendance:renderAttendance,tasks:renderTasks,events:renderEvents,stats:renderStats,follow:renderFollow,backup:renderBackup})[id]();
+}
+function renderStudents(){
+ const s=document.getElementById('tab-students');
+ s.innerHTML=`<h2>Alumnos — ${esc(courseName(course()))}</h2>
+ <div class="row"><input id="st-name" placeholder="Nombre completo"><button onclick="addStudent()">Agregar alumno</button></div><div id="students-list"></div>`;
+ renderStudentsList();
+}
+function renderStudentsList(){
+ const c=document.getElementById('students-list');if(!c)return;const d=data();c.innerHTML='';
+ if(!d.students.length){c.innerHTML='<p class="muted">Todavía no hay alumnos cargados.</p>';return}
+ const t=document.createElement('div');t.className='table-wrap';
+ t.innerHTML='<table><thead><tr><th>Nombre</th><th>Observaciones</th><th>Acciones</th></tr></thead><tbody>'+d.students.map(s=>`<tr><td>${esc(s.name)}</td><td><input class="st-note" data-id="${s.id}" value="${esc(s.notes||'')}" placeholder="Observaciones"></td><td><button class="danger" onclick="deleteStudent('${s.id}')">Eliminar</button></td></tr>`).join('')+'</tbody></table>';c.append(t);
+ c.querySelectorAll('.st-note').forEach(i=>i.onchange=()=>{const st=d.students.find(x=>x.id===i.dataset.id);if(st){st.notes=i.value;save()}});
+}
+function addStudent(){const i=document.getElementById('st-name'),name=i.value.trim();if(!name)return alert('Ingresá un nombre.');data().students.push({id:uid(),name,notes:''});save();i.value='';renderStudentsList()}
+function deleteStudent(id){
+ if(!confirm('¿Eliminar este alumno y sus datos asociados?'))return;const d=data();d.students=d.students.filter(s=>s.id!==id);
+ Object.values(d.attendance).forEach(day=>delete day[id]);d.tasks.forEach(t=>{if(t.grades)delete t.grades[id]});save();renderStudentsList()
+}
+function renderAttendance(){
+ const sec=document.getElementById('tab-attendance'),d=data(),date=document.getElementById('att-date')?.value||today();
+ sec.innerHTML=`<h2>Asistencia — ${esc(courseName(course()))}</h2><div class="row"><label>Fecha: <input type="date" id="att-date" value="${date}"></label></div><div id="att-body"></div>`;
+ document.getElementById('att-date').onchange=renderAttendance;const body=document.getElementById('att-body');
+ if(!d.students.length){body.innerHTML='<p class="muted">Cargá alumnos primero.</p>';return}
+ if(!d.attendance[date])d.attendance[date]={};
+ d.students.forEach(s=>{if(!d.attendance[date][s.id])d.attendance[date][s.id]='Presente'});save();
+ body.innerHTML='<div class="table-wrap"><table><thead><tr><th>Alumno</th><th>Estado</th></tr></thead><tbody>'+d.students.map(s=>`<tr><td>${esc(s.name)}</td><td><select class="att" data-id="${s.id}">${['Presente','Ausente','Tarde','Justificado'].map(o=>`<option ${d.attendance[date][s.id]===o?'selected':''}>${o}</option>`).join('')}</select></td></tr>`).join('')+'</tbody></table></div>';
+ body.querySelectorAll('.att').forEach(x=>x.onchange=()=>{d.attendance[date][x.dataset.id]=x.value;save()});
+}
+function renderTasks(){
+ const sec=document.getElementById('tab-tasks');sec.innerHTML=`<h2>Tareas y exámenes — ${esc(courseName(course()))}</h2>
+ <div class="row"><input id="tk-title" placeholder="Título"><select id="tk-type"><option value="tarea">Tarea</option><option value="examen">Examen</option></select><input type="date" id="tk-date" value="${today()}"><input id="tk-desc" placeholder="Descripción"><button onclick="addTask()">Agregar</button></div><div id="tasks-list"></div>`;renderTasksList()
+}
+function addTask(){const title=document.getElementById('tk-title').value.trim();if(!title)return alert('Ingresá un título.');data().tasks.push({id:uid(),title,type:document.getElementById('tk-type').value,date:document.getElementById('tk-date').value,desc:document.getElementById('tk-desc').value,grades:{}});save();document.getElementById('tk-title').value='';document.getElementById('tk-desc').value='';renderTasksList()}
+function renderTasksList(){
+ const c=document.getElementById('tasks-list');if(!c)return;const d=data();c.innerHTML='';if(!d.tasks.length){c.innerHTML='<p class="muted">No hay tareas ni exámenes.</p>';return}
+ d.tasks.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+ d.tasks.forEach(t=>{const card=document.createElement('div');card.className='card';
+ card.innerHTML=`<div class="row"><strong>${t.type==='examen'?'🧪 Examen':'📝 Tarea'}: ${esc(t.title)}</strong><span class="muted">${esc(t.date)} ${esc(t.desc||'')}</span><button class="danger" onclick="deleteTask('${t.id}')">Eliminar</button></div>
+ <div class="table-wrap"><table><thead><tr><th>Alumno</th><th>Nota (0 a 10)</th></tr></thead><tbody>${d.students.map(s=>`<tr><td>${esc(s.name)}</td><td><input type="number" min="0" max="10" step=".1" class="grade" data-task="${t.id}" data-student="${s.id}" value="${t.grades?.[s.id]??''}"></td></tr>`).join('')}</tbody></table></div>`;c.append(card)});
+ c.querySelectorAll('.grade').forEach(i=>i.onchange=()=>{const t=d.tasks.find(x=>x.id===i.dataset.task);t.grades=t.grades||{};if(i.value==='')delete t.grades[i.dataset.student];else{const v=Number(i.value);if(!Number.isFinite(v)||v<0||v>10){alert('La nota debe estar entre 0 y 10.');i.value='';return}t.grades[i.dataset.student]=v}save()})
+}
+function deleteTask(id){if(!confirm('¿Eliminar esta actividad?'))return;data().tasks=data().tasks.filter(t=>t.id!==id);save();renderTasksList()}
+function renderEvents(){
+ const sec=document.getElementById('tab-events');sec.innerHTML=`<h2>Agenda — ${esc(courseName(course()))}</h2><div class="row"><input id="ev-title" placeholder="Título"><input type="date" id="ev-date" value="${today()}"><input type="time" id="ev-time"><input id="ev-desc" placeholder="Descripción"><button onclick="addEvent()">Agregar evento</button></div><div id="events-list"></div>`;renderEventsList()
+}
+function addEvent(){const title=document.getElementById('ev-title').value.trim();if(!title)return alert('Ingresá un título.');data().events.push({id:uid(),title,date:document.getElementById('ev-date').value,time:document.getElementById('ev-time').value,desc:document.getElementById('ev-desc').value});save();document.getElementById('ev-title').value='';document.getElementById('ev-desc').value='';renderEventsList()}
+function renderEventsList(){
+ const c=document.getElementById('events-list');if(!c)return;const ev=data().events;c.innerHTML='';if(!ev.length){c.innerHTML='<p class="muted">No hay eventos.</p>';return}
+ ev.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));c.innerHTML='<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Evento</th><th>Descripción</th><th></th></tr></thead><tbody>'+ev.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.time||'')}</td><td>${esc(e.title)}</td><td>${esc(e.desc||'')}</td><td><button class="danger" onclick="deleteEvent('${e.id}')">X</button></td></tr>`).join('')+'</tbody></table></div>'
+}
+function deleteEvent(id){data().events=data().events.filter(e=>e.id!==id);save();renderEventsList()}
+function computeStats(){
+ const d=data(),out={};d.students.forEach(s=>{let present=0,total=0;Object.values(d.attendance).forEach(day=>{const v=day[s.id];if(v){total++;if(v==='Presente'||v==='Tarde')present++}});
+ let ts=0,tc=0,es=0,ec=0;d.tasks.forEach(t=>{const g=t.grades?.[s.id];if(g==null)return;if(t.type==='examen'){es+=g;ec++}else{ts+=g;tc++}});
+ const ta=tc?ts/tc:null,ea=ec?es/ec:null,vals=[ta,ea].filter(x=>x!==null);out[s.id]={name:s.name,present,total,attPct:total?Math.round(present/total*100):0,taskAvg:ta,examAvg:ea,avg:vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,notes:s.notes||''}});
+ return out
+}
+function renderStats(){
+ const rows=Object.values(computeStats()),att=rows.length?Math.round(rows.reduce((a,r)=>a+r.attPct,0)/rows.length):0,avs=rows.map(r=>r.avg).filter(x=>x!==null),avg=avs.length?(avs.reduce((a,b)=>a+b,0)/avs.length).toFixed(2):'—';
+ document.getElementById('tab-stats').innerHTML=`<h2>Estadísticas — ${esc(courseName(course()))}</h2><div class="stat"><strong>Presentismo promedio:</strong> ${att}%</div><div class="stat"><strong>Promedio general:</strong> ${avg}</div><div class="table-wrap"><table><thead><tr><th>Alumno</th><th>Presentismo</th><th>Prom. tareas</th><th>Prom. exámenes</th><th>Promedio</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.attPct}% (${r.present}/${r.total})</td><td>${r.taskAvg===null?'—':r.taskAvg.toFixed(2)}</td><td>${r.examAvg===null?'—':r.examAvg.toFixed(2)}</td><td><strong>${r.avg===null?'—':r.avg.toFixed(2)}</strong></td></tr>`).join('')}</tbody></table></div>`
+}
+function renderFollow(){
+ const sec=document.getElementById('tab-follow'),d=data(),stats=computeStats();sec.innerHTML=`<h2>Seguimiento individual — ${esc(courseName(course()))}</h2><div id="follow-body"></div>`;const b=document.getElementById('follow-body');
+ if(!d.students.length){b.innerHTML='<p class="muted">Cargá alumnos primero.</p>';return}
+ d.students.forEach(s=>{const st=stats[s.id],grades=d.tasks.filter(t=>t.grades?.[s.id]!=null).map(t=>`<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.title)}</td><td>${t.grades[s.id]}</td></tr>`).join(''),hist=Object.keys(d.attendance).filter(day=>d.attendance[day][s.id]).sort().reverse().slice(0,15).map(day=>`${day}: ${d.attendance[day][s.id]}`).join(' · ');
+ const card=document.createElement('div');card.className='card';card.innerHTML=`<h3>${esc(s.name)}</h3><p><strong>Presentismo:</strong> ${st.attPct}% (${st.present}/${st.total}) · <strong>Promedio:</strong> ${st.avg===null?'—':st.avg.toFixed(2)}</p><p><strong>Observaciones:</strong> ${esc(s.notes||'—')}</p><details><summary>Últimas asistencias</summary><p>${esc(hist||'—')}</p></details><details><summary>Calificaciones</summary><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Actividad</th><th>Nota</th></tr></thead><tbody>${grades||'<tr><td colspan="4">Sin calificaciones</td></tr>'}</tbody></table></div></details>`;b.append(card)})
+}
+function renderBackup(){
+ document.getElementById('tab-backup').innerHTML=`<h2>Copias de seguridad</h2><p>La copia incluye todos los cursos y sus datos. Guardala en un lugar seguro y no la compartas: contiene información de alumnos.</p><div class="row"><button onclick="downloadBackup()">⬇️ Descargar backup completo (JSON)</button><button class="secondary" onclick="document.getElementById('restore-file').click()">♻️ Restaurar backup</button><input class="hidden" type="file" id="restore-file" accept=".json,application/json"></div><div class="notice"><strong>Importante:</strong> los datos se guardan en este navegador y dispositivo. Para pasar la información de la computadora al teléfono, descargá el backup aquí y restauralo en el otro dispositivo.</div><p class="muted">También podés exportar el curso activo a Excel o PDF desde las opciones siguientes.</p><div class="row"><button class="secondary" onclick="exportExcel()">📊 Excel del curso activo</button><button class="secondary" onclick="exportPDF()">📄 PDF del curso activo</button></div>`;
+ document.getElementById('restore-file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!Array.isArray(x.courses)||!x.courses.length)throw new Error('El archivo no contiene cursos válidos.');if(!confirm('Esto reemplazará todos los datos actuales. ¿Continuar?'))return;DB=x;activeCourseId=DB.activeCourseId||DB.courses[0].id;save();refreshCourseSelect();alert('Copia restaurada.');showTab('students')}catch(err){alert('No se pudo restaurar: '+err.message)}};r.readAsText(f);e.target.value=''}
+}
+function downloadBackup(){save();const blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`backup_gestor_clases_${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function exportExcel(){
+ const d=data();if(!window.XLSX)return alert('La biblioteca de Excel no está cargada. Revisá la conexión e intentá nuevamente.');
+ const wb=XLSX.utils.book_new();const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name);
+ add('Alumnos',[['Nombre','Observaciones'],...d.students.map(s=>[s.name,s.notes||''])]);
+ const att=[['Fecha','Alumno','Estado']];Object.keys(d.attendance).sort().forEach(day=>d.students.forEach(s=>{const v=d.attendance[day][s.id];if(v)att.push([day,s.name,v])}));add('Asistencia',att);
+ const tasks=[['Fecha','Tipo','Actividad','Alumno','Nota']];d.tasks.forEach(t=>d.students.forEach(s=>tasks.push([t.date,t.type,t.title,s.name,t.grades?.[s.id]??''])));add('Actividades',tasks);
+ add('Agenda',[['Fecha','Hora','Evento','Descripción'],...d.events.map(e=>[e.date,e.time||'',e.title,e.desc||''])]);
+ add('Estadísticas',[['Alumno','Presentismo','Prom. tareas','Prom. exámenes','Promedio'],...Object.values(computeStats()).map(r=>[r.name,r.attPct+'%',r.taskAvg?.toFixed(2)??'',r.examAvg?.toFixed(2)??'',r.avg?.toFixed(2)??''])]);
+ XLSX.writeFile(wb,`curso_${today()}.xlsx`)
+}
+function exportPDF(){
+ if(!window.jspdf?.jsPDF)return alert('La biblioteca PDF no está cargada. Revisá la conexión e intentá nuevamente.');
+ const doc=new window.jspdf.jsPDF(),rows=Object.values(computeStats()).map(r=>[r.name,r.attPct+'%',r.taskAvg?.toFixed(2)??'—',r.examAvg?.toFixed(2)??'—',r.avg?.toFixed(2)??'—']);
+ doc.setFontSize(13);doc.text('Reporte: '+courseName(course()),14,15);doc.setFontSize(10);doc.text('Fecha: '+today(),14,22);
+ if(typeof doc.autoTable==='function'){doc.autoTable({startY:28,head:[['Alumno','Presentismo','Prom. tareas','Prom. exámenes','Promedio']],body:rows,styles:{fontSize:8}})}else{doc.text('No se pudo cargar el complemento de tablas.',14,32)}
+ doc.save(`reporte_curso_${today()}.pdf`)
+}
+refreshCourseSelect();save();showTab('students');
+</script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./service-worker.js")
+      .catch(error => console.error("Error al registrar el modo sin conexión:", error));
+  });
+}
+</script>
+</body>
+</html>
