@@ -97,6 +97,9 @@ th{background:#edf1f8}
 <script>
 const STORAGE_KEY='gestor_clases_multicurso_v2';
 const OLD_KEY='gestor_clases_v1';
+const APP_VERSION='1.1.0';
+const BACKUP_FORMAT='gestor-clases-backup';
+const PRE_RESTORE_KEY='gestor_clases_pre_restore_v1';
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const uid=()=> 'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -234,11 +237,70 @@ function renderFollow(){
  d.students.forEach(s=>{const st=stats[s.id],grades=d.tasks.filter(t=>t.grades?.[s.id]!=null).map(t=>`<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.title)}</td><td>${t.grades[s.id]}</td></tr>`).join(''),hist=Object.keys(d.attendance).filter(day=>d.attendance[day][s.id]).sort().reverse().slice(0,15).map(day=>`${day}: ${d.attendance[day][s.id]}`).join(' · ');
  const card=document.createElement('div');card.className='card';card.innerHTML=`<h3>${esc(s.name)}</h3><p><strong>Presentismo:</strong> ${st.attPct}% (${st.present}/${st.total}) · <strong>Promedio:</strong> ${st.avg===null?'—':st.avg.toFixed(2)}</p><p><strong>Observaciones:</strong> ${esc(s.notes||'—')}</p><details><summary>Últimas asistencias</summary><p>${esc(hist||'—')}</p></details><details><summary>Calificaciones</summary><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Actividad</th><th>Nota</th></tr></thead><tbody>${grades||'<tr><td colspan="4">Sin calificaciones</td></tr>'}</tbody></table></div></details>`;b.append(card)})
 }
-function renderBackup(){
- document.getElementById('tab-backup').innerHTML=`<h2>Copias de seguridad</h2><p>La copia incluye todos los cursos y sus datos. Guardala en un lugar seguro y no la compartas: contiene información de alumnos.</p><div class="row"><button onclick="downloadBackup()">⬇️ Descargar backup completo (JSON)</button><button class="secondary" onclick="document.getElementById('restore-file').click()">♻️ Restaurar backup</button><input class="hidden" type="file" id="restore-file" accept=".json,application/json"></div><div class="notice"><strong>Importante:</strong> los datos se guardan en este navegador y dispositivo. Para pasar la información de la computadora al teléfono, descargá el backup aquí y restauralo en el otro dispositivo.</div><p class="muted">También podés exportar el curso activo a Excel o PDF desde las opciones siguientes.</p><div class="row"><button class="secondary" onclick="exportExcel()">📊 Excel del curso activo</button><button class="secondary" onclick="exportPDF()">📄 PDF del curso activo</button></div>`;
- document.getElementById('restore-file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!Array.isArray(x.courses)||!x.courses.length)throw new Error('El archivo no contiene cursos válidos.');if(!confirm('Esto reemplazará todos los datos actuales. ¿Continuar?'))return;DB=x;activeCourseId=DB.activeCourseId||DB.courses[0].id;save();refreshCourseSelect();alert('Copia restaurada.');showTab('students')}catch(err){alert('No se pudo restaurar: '+err.message)}};r.readAsText(f);e.target.value=''}
+function backupPayload(database){
+ return {format:BACKUP_FORMAT,formatVersion:1,appVersion:APP_VERSION,exportedAt:new Date().toISOString(),data:database};
 }
-function downloadBackup(){save();const blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`backup_gestor_clases_${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function downloadJSON(payload,filename){
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+function validateAndNormalizeDatabase(candidate){
+ if(!candidate||typeof candidate!=='object'||!Array.isArray(candidate.courses)||!candidate.courses.length)
+  throw new Error('El archivo no contiene una lista de cursos válida.');
+ const normalized={...candidate,courses:candidate.courses.map((c,i)=>{
+  if(!c||typeof c!=='object'||!c.id||typeof c.subject!=='string'||typeof c.year!=='string'||!c.data||typeof c.data!=='object'||Array.isArray(c.data))
+   throw new Error(`El curso ${i+1} tiene una estructura incompleta.`);
+  const d=c.data;
+  if(d.attendance!=null&&(typeof d.attendance!=='object'||Array.isArray(d.attendance)))
+   throw new Error(`La asistencia del curso ${i+1} no tiene un formato válido.`);
+  return {...c,data:{...d,students:Array.isArray(d.students)?d.students:[],attendance:d.attendance||{},tasks:Array.isArray(d.tasks)?d.tasks:[],events:Array.isArray(d.events)?d.events:[]}};
+ })};
+ const requested=normalized.activeCourseId;
+ normalized.activeCourseId=normalized.courses.some(c=>c.id===requested)?requested:normalized.courses[0].id;
+ return normalized;
+}
+function renderBackup(){
+ document.getElementById('tab-backup').innerHTML=`<h2>Copias de seguridad</h2>
+ <p>La copia incluye todos los cursos, alumnos, asistencias, actividades, calificaciones y eventos. Descargala periódicamente y guardala en un lugar seguro.</p>
+ <div class="row"><button onclick="downloadBackup()">⬇️ Descargar copia completa</button><button class="secondary" onclick="document.getElementById('restore-file').click()">♻️ Restaurar una copia</button><input class="hidden" type="file" id="restore-file" accept=".json,application/json"></div>
+ <div class="notice"><strong>Protección de datos:</strong> antes de restaurar, la aplicación intentará descargar una copia de los datos actuales. También guardará una copia interna de recuperación. La restauración reemplaza todos los cursos actuales.</div>
+ <p class="muted">Los archivos de respaldo nuevos incluyen información de versión y fecha. También se pueden restaurar copias JSON creadas con versiones anteriores de la aplicación.</p>
+ <p class="muted">Los datos se guardan en este navegador y dispositivo. Para transferirlos entre la computadora y el teléfono, descargá una copia en un dispositivo y restaurala en el otro.</p>
+ <p class="muted">Versión de la aplicación: ${APP_VERSION}.</p>
+ <p class="muted">También podés exportar el curso activo a Excel o PDF.</p><div class="row"><button class="secondary" onclick="exportExcel()">📊 Excel del curso activo</button><button class="secondary" onclick="exportPDF()">📄 PDF del curso activo</button></div>`;
+ document.getElementById('restore-file').onchange=e=>{
+  const file=e.target.files?.[0];if(!file)return;
+  const reader=new FileReader();
+  reader.onerror=()=>{alert('No se pudo leer el archivo seleccionado.');e.target.value=''};
+  reader.onload=()=>{
+   try{
+    const parsed=JSON.parse(reader.result);
+    const candidate=parsed?.format===BACKUP_FORMAT?parsed.data:parsed;
+    const restored=validateAndNormalizeDatabase(candidate);
+    if(!confirm('La restauración reemplazará todos los cursos y datos actuales. Antes se intentará guardar una copia de lo que hay ahora. ¿Querés continuar?'))return;
+    const previousDB=DB,previousActiveCourseId=activeCourseId;
+    try{save()}catch(storageError){console.warn('No se pudo sincronizar el guardado previo:',storageError)}
+    const previous=backupPayload(DB),stamp=new Date().toISOString().replace(/[:.]/g,'-');
+    try{localStorage.setItem(PRE_RESTORE_KEY,JSON.stringify(previous));}catch(storageError){console.warn('No se pudo guardar la copia interna previa:',storageError)}
+    let downloadStarted=false;
+    try{downloadJSON(previous,`backup_previo_a_restauracion_${stamp}.json`);downloadStarted=true;}catch(downloadError){console.warn('No se pudo iniciar la descarga de la copia previa:',downloadError)}
+    DB=restored;activeCourseId=DB.activeCourseId;
+    try{save()}catch(storageError){DB=previousDB;activeCourseId=previousActiveCourseId;throw new Error('No hay espacio suficiente para guardar la restauración. Los datos actuales se conservaron. Descargá una copia y liberá espacio antes de intentarlo nuevamente.')}
+    refreshCourseSelect();
+    alert(downloadStarted?'Copia restaurada. También se generó una copia de los datos anteriores; comprobá que el navegador la haya descargado.':'Copia restaurada. Atención: no se pudo iniciar la descarga automática de la copia anterior.');
+    showTab('students');
+   }catch(err){alert('No se pudo restaurar: '+(err?.message||'archivo inválido.'))}
+   finally{e.target.value=''}
+  };
+  reader.readAsText(file);
+ };
+}
+function downloadBackup(){
+ try{save();downloadJSON(backupPayload(DB),`backup_gestor_clases_${today()}_${new Date().toTimeString().slice(0,8).replace(/:/g,'-')}.json`);}
+ catch(err){alert('No se pudo generar la copia: '+(err?.message||'error inesperado.'))}
+}
 function exportExcel(){
  const d=data();if(!window.XLSX)return alert('La biblioteca de Excel no está cargada. Revisá la conexión e intentá nuevamente.');
  const wb=XLSX.utils.book_new();const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name);
