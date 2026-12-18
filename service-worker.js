@@ -1,4 +1,5 @@
-const CACHE_NAME = "gestor-clases-pwa-v1";
+
+const CACHE_NAME = "gestor-clases-pwa-v2";
 const APP_FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
